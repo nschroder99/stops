@@ -11,6 +11,7 @@
 <meta name="theme-color" content="#0e1014">
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%230e1014'/%3E%3Cpath d='M50 130 L90 70 L130 110' stroke='%23ffffff' stroke-width='10' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='130' r='16' fill='%23ff5a3c'/%3E%3Ccircle cx='90' cy='70' r='16' fill='%23ff5a3c'/%3E%3Ccircle cx='130' cy='110' r='16' fill='%23ff5a3c'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0e1014;--glass:rgba(22,24,30,.78);--line:rgba(255,255,255,.09);--ink:#f2f3f5;--dim:#9aa0ab;--acc:#ff5a3c;--r:18px}
@@ -85,6 +86,8 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1
 <div id="toast" class="glass"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -99,44 +102,19 @@ const bullet=r=>`<span class="bul" style="background:${MTA[r]||'#666'};${'NQRW'.
 // ---- map
 let dark=store.get('dark',true);
 const map=L.map('map',{zoomControl:false,attributionControl:true}).setView(store.get('view',[40.758,-73.9855]),store.get('zoom',13));
-const tileUrl=()=>`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`;
-const tiles=L.tileLayer(tileUrl(),{subdomains:'abcd',maxZoom:20,attribution:'© OpenStreetMap · © CARTO'}).addTo(map);
+// vector basemap from OpenFreeMap (free, no API key)
+const styleUrl=()=>`https://tiles.openfreemap.org/styles/${dark?'dark':'positron'}`;
+const tiles=L.maplibreGL({style:styleUrl(),attribution:'<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>'}).addTo(map);
 map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng]);store.set('zoom',map.getZoom())});
-$('#tTheme').onclick=()=>{dark=!dark;store.set('dark',dark);tiles.setUrl(tileUrl());document.documentElement.style.setProperty('--bg',dark?'#0e1014':'#e9eaec')};
+$('#tTheme').onclick=()=>{dark=!dark;store.set('dark',dark);tiles.getMaplibreMap().setStyle(styleUrl());document.documentElement.style.setProperty('--bg',dark?'#0e1014':'#e9eaec')};
 
 // ---- subway
 const subLayer=L.layerGroup().addTo(map), stnLayer=L.layerGroup();
 let stations=[];
-const OVERPASS='https://overpass-api.de/api/interpreter?data='+encodeURIComponent('[out:json][timeout:60];relation["route"="subway"](40.49,-74.27,40.92,-73.68);out geom;');
-function idb(){return new Promise((ok,no)=>{const r=indexedDB.open('stops',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
-async function cacheGet(k){try{const d=await idb();return await new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)})}catch{return null}}
-async function cachePut(k,v){try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put(v,k)}catch{}}
+// subway.json is a pre-built snapshot of OSM subway routes, served alongside this page
 async function loadSubway(){
-let data=await cacheGet('subway');
-if(!data||Date.now()-data.t>30*864e5){
-toast('Loading subway lines…');
-try{const j=await (await fetch(OVERPASS)).json();data={t:Date.now(),j:compact(j)};cachePut('subway',data)}
-catch(e){toast('Couldn’t load subway lines');return}
-}
-drawSubway(data.j);
-}
-function compact(j){ // keep only what we draw
-const ways={},stn={};
-for(const r of j.elements){
-const ref=(r.tags.ref||r.tags.name||'').replace(/ Express| Shuttle/i,'').trim();
-const col=MTA[ref]||r.tags.colour||'#888';
-for(const m of r.members||[]){
-if(m.type==='way'&&m.geometry&&!/platform/.test(m.role)){
-const w=ways[m.ref]||(ways[m.ref]={g:m.geometry.map(p=>[+p.lat.toFixed(5),+p.lon.toFixed(5)]),r:[],c:col});
-if(!w.r.includes(ref))w.r.push(ref);
-}else if(m.type==='node'&&/stop/.test(m.role)&&m.lat){
-const key=m.lat.toFixed(3)+','+m.lon.toFixed(3);
-const s=stn[key]||(stn[key]={p:[m.lat,m.lon],r:[]});
-if(!s.r.includes(ref))s.r.push(ref);
-}
-}
-}
-return {w:Object.values(ways),s:Object.values(stn)};
+try{drawSubway(await (await fetch('subway.json')).json())}
+catch(e){toast('Couldn’t load subway lines')}
 }
 function drawSubway(d){
 subLayer.clearLayers();
