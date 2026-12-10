@@ -50,8 +50,8 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1
 #act .p{background:var(--ink);color:#111}
 #side{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 72px);z-index:999;display:flex;flex-direction:column;gap:6px;padding:6px}
 @media(min-width:760px){#top,#sheet{width:400px;right:auto}#sheet{top:calc(env(safe-area-inset-top) + 70px);bottom:auto;max-height:calc(100vh - 100px)}#side{top:12px}}
-.pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--acc);border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.5);display:grid;place-items:center}
-.pin b{transform:rotate(45deg);color:#fff;font:700 13px "Inter Tight",sans-serif}
+.pin{width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--acc);border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3);display:grid;place-items:center}
+.pin b{transform:rotate(45deg);color:#fff;font:700 11px "Inter Tight",sans-serif}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#1b1e25;color:var(--ink);border-radius:12px}
 .leaflet-popup-content{margin:10px 14px;font:13px "Inter Tight",sans-serif}
 #toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 72px);transform:translateX(-50%);z-index:1100;padding:8px 14px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none}
@@ -106,7 +106,7 @@ const map=L.map('map',{zoomControl:false,attributionControl:true}).setView(store
 const styleUrl=()=>`https://tiles.openfreemap.org/styles/${dark?'dark':'positron'}`;
 const tiles=L.maplibreGL({style:styleUrl(),attribution:'<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>'}).addTo(map);
 map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng]);store.set('zoom',map.getZoom())});
-$('#tTheme').onclick=()=>{dark=!dark;store.set('dark',dark);tiles.getMaplibreMap().setStyle(styleUrl());document.documentElement.style.setProperty('--bg',dark?'#0e1014':'#e9eaec')};
+$('#tTheme').onclick=()=>{dark=!dark;store.set('dark',dark);tiles.getMaplibreMap().setStyle(styleUrl());stnLayer.eachLayer(c=>c.setStyle({color:dark?'#0e1014':'#fff',fillColor:dark?'#e6e7ea':'#333'}));render();document.documentElement.style.setProperty('--bg',dark?'#0e1014':'#e9eaec')};
 
 // ---- subway
 const subLayer=L.layerGroup().addTo(map), stnLayer=L.layerGroup();
@@ -119,15 +119,15 @@ catch(e){toast('Couldn’t load subway lines')}
 function drawSubway(d){
 subLayer.clearLayers();
 for(const w of d.w){
-L.polyline(w.g,{color:'#000',weight:7,opacity:.35,interactive:false}).addTo(subLayer);
-L.polyline(w.g,{color:w.c,weight:4,opacity:.95}).bindPopup(w.r.map(bullet).join(' ')).addTo(subLayer);
+L.polyline(w.g,{color:w.c,weight:lineW(),opacity:.8,lineCap:'round',lineJoin:'round'}).bindPopup(w.r.map(bullet).join(' ')).addTo(subLayer);
 }
 stations=d.s;
 stnLayer.clearLayers();
-for(const s of d.s) L.circleMarker(s.p,{radius:3.5,color:'#111',weight:1.5,fillColor:'#fff',fillOpacity:1}).bindPopup(s.r.sort().map(bullet).join(' ')).addTo(stnLayer);
+for(const s of d.s) L.circleMarker(s.p,{radius:2,color:dark?'#0e1014':'#fff',weight:1,fillColor:dark?'#e6e7ea':'#333',fillOpacity:.9}).bindPopup(s.r.sort().map(bullet).join(' ')).addTo(stnLayer);
 syncStations();render();
 }
-const syncStations=()=>{if(subOn&&map.getZoom()>=13)stnLayer.addTo(map);else stnLayer.remove()};
+const lineW=()=>map.getZoom()>=15?2.5:map.getZoom()>=13?2:1.5;
+const syncStations=()=>{subLayer.eachLayer(l=>l.setStyle({weight:lineW()}));if(subOn&&map.getZoom()>=14)stnLayer.addTo(map);else stnLayer.remove()};
 let subOn=store.get('sub',true);
 map.on('zoomend',syncStations);
 const setSub=v=>{subOn=v;store.set('sub',v);$('#tSub').classList.toggle('on',v);v?subLayer.addTo(map):subLayer.remove();syncStations()};
@@ -139,7 +139,7 @@ const markers=L.layerGroup().addTo(map);
 let routeLine=null;
 const dist=(a,b)=>{const R=6371e3,t=Math.PI/180,dl=(b[0]-a[0])*t,dn=(b[1]-a[1])*t;const h=Math.sin(dl/2)**2+Math.cos(a[0]*t)*Math.cos(b[0]*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
 function nearest(p){let b=null,bd=1e9;for(const s of stations){const d=dist(p,s.p);if(d<bd){bd=d;b=s}}return b&&bd<1500?{s:b,m:bd}:null}
-function icon(i){return L.divIcon({className:'',html:`<div class="pin"><b>${i+1}</b></div>`,iconSize:[30,30],iconAnchor:[15,34],popupAnchor:[0,-30]})}
+function icon(i){return L.divIcon({className:'',html:`<div class="pin"><b>${i+1}</b></div>`,iconSize:[22,22],iconAnchor:[11,25],popupAnchor:[0,-22]})}
 function save(){store.set('stops',stops)}
 function render(){
 markers.clearLayers();if(routeLine)routeLine.remove();
@@ -147,7 +147,7 @@ stops.forEach((s,i)=>{
 const m=L.marker([s.lat,s.lon],{icon:icon(i),draggable:true}).bindPopup(`<b>${esc(s.name)}</b><br><span style="color:#9aa0ab">${esc(s.sub)}</span>`).addTo(markers);
 m.on('dragend',()=>{const p=m.getLatLng();s.lat=p.lat;s.lon=p.lng;save();render()});
 });
-if(stops.length>1)routeLine=L.polyline(stops.map(s=>[s.lat,s.lon]),{color:'#fff',weight:2,opacity:.7,dashArray:'2 7',lineCap:'round',interactive:false}).addTo(map);
+if(stops.length>1)routeLine=L.polyline(stops.map(s=>[s.lat,s.lon]),{color:dark?'#fff':'#333',weight:1.5,opacity:.5,dashArray:'1 6',lineCap:'round',interactive:false}).addTo(map);
 $('#cnt').textContent=stops.length?'· '+stops.length:'';
 $('#list').innerHTML=stops.length?stops.map((s,i)=>{
 const n=nearest([s.lat,s.lon]);
