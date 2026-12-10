@@ -189,8 +189,15 @@ try{const j=await (await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=
 addStop({name,sub,lat,lon:lng});
 });
 
-// ---- search (Photon, biased to map centre)
-let tmr,ctrl,results=[],kSel=-1;
+// ---- search: Google Places when a key is set, otherwise Photon (OpenStreetMap)
+// Paste a Google Maps Platform browser key here (Maps JavaScript API + Places API (New) enabled,
+// restricted to the site's address under "Website restrictions").
+const GOOGLE_KEY='';
+let gPlaces=null,gToken=null;
+if(GOOGLE_KEY)gPlaces=new Promise((ok,no)=>{window.__gmReady=ok;const sc=document.createElement('script');
+sc.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GOOGLE_KEY)}&v=weekly&loading=async&callback=__gmReady`;sc.onerror=no;document.head.append(sc)})
+.then(()=>google.maps.importLibrary('places')).catch(()=>null);
+let tmr,ctrl,results=[],kSel=-1,seq=0;
 const q=$('#q'),res=$('#res');
 // NYC first: results inside the five boroughs, biased toward the map (or Manhattan/Brooklyn if the map is elsewhere)
 const NYC=[-74.27,40.49,-73.68,40.92];
@@ -204,17 +211,34 @@ const photon=async(extra,signal)=>{const c=map.getCenter(),b=inNYC(c.lat,c.lng)?
 const j=await (await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q.value)}&lat=${b.lat}&lon=${b.lng}&location_bias_scale=0.1&zoom=13&limit=7&lang=en${extra}`,{signal})).json();
 return j.features.map(f=>{const[lon,lat]=f.geometry.coordinates;return{...fmt(f.properties,lat,lon),lat,lon,id:f.properties.osm_type+f.properties.osm_id}})};
 q.oninput=()=>{$('#clr').style.display=q.value?'grid':'none';clearTimeout(tmr);if(q.value.trim().length<2){res.style.display='none';return}tmr=setTimeout(search,300)};
+async function google(lib,restrict){const c=map.getCenter(),b=inNYC(c.lat,c.lng)?c:{lat:40.715,lng:-73.965};
+gToken||=new lib.AutocompleteSessionToken();
+const req={input:q.value,sessionToken:gToken,origin:{lat:b.lat,lng:b.lng},language:'en',region:'us'};
+if(restrict)req.locationRestriction={west:NYC[0],south:NYC[1],east:NYC[2],north:NYC[3]};
+else req.locationBias={center:{lat:b.lat,lng:b.lng},radius:50000};
+const {suggestions}=await lib.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+return suggestions.filter(x=>x.placePrediction).slice(0,7).map(({placePrediction:p})=>({name:p.mainText?.text||p.text.text,sub:p.secondaryText?.text||'',pred:p}))}
 async function search(){
-ctrl?.abort();ctrl=new AbortController();
+ctrl?.abort();ctrl=new AbortController();const my=++seq;
 try{
-results=await photon('&bbox='+NYC.join(','),ctrl.signal);
-if(!results.length)results=await photon('',ctrl.signal); // nothing in NYC: search everywhere
-kSel=-1;
+const lib=gPlaces&&await gPlaces;
+// if Google fails (bad key, quota), fall back to Photon
+const find=async nyc=>{if(lib)try{return await google(lib,nyc)}catch(e){console.warn('Google Places:',e)}return photon(nyc?'&bbox='+NYC.join(','):'',ctrl.signal)};
+let r=await find(true);
+if(!r.length)r=await find(false); // nothing in NYC: search everywhere
+if(my!==seq)return; // a newer search has started
+results=r;kSel=-1;
 res.innerHTML=results.length?results.map((r,i)=>`<button data-i="${i}">${esc(r.name)}<small>${esc(r.sub)}</small></button>`).join(''):'<div class="empty" style="padding:12px 14px">No matches</div>';
 res.style.display='block';
 }catch(e){if(e.name!=='AbortError'){res.innerHTML='<div class="empty" style="padding:12px 14px">Search unavailable — check connection</div>';res.style.display='block'}}
 }
-const pick=i=>{const r=results[i];if(!r)return;addStop(r);q.value='';q.blur();res.style.display='none';$('#clr').style.display='none'};
+const pick=async i=>{const r=results[i];if(!r)return;
+q.value='';q.blur();res.style.display='none';$('#clr').style.display='none';
+if(!r.pred)return addStop(r);
+try{const pl=r.pred.toPlace();await pl.fetchFields({fields:['displayName','formattedAddress','location','primaryTypeDisplayName']});gToken=null;
+const addr=(pl.formattedAddress||r.sub).replace(/, (USA|United States)$/,'');
+addStop({name:pl.displayName||r.name,sub:[pl.primaryTypeDisplayName,addr].filter(Boolean).join(' · '),lat:pl.location.lat(),lon:pl.location.lng()})}
+catch{toast('Couldn’t load that place')}};
 res.onclick=e=>{const b=e.target.closest('[data-i]');if(b)pick(+b.dataset.i)};
 q.onkeydown=e=>{const bs=res.querySelectorAll('button');
 if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();kSel=(kSel+(e.key==='ArrowDown'?1:-1)+bs.length)%bs.length;bs.forEach((b,i)=>b.classList.toggle('k',i===kSel))}
