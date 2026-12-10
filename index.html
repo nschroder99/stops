@@ -20,7 +20,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1
 #map{position:fixed;inset:0;background:#15171c}
 .leaflet-control-attribution{background:rgba(0,0,0,.4)!important;color:#777!important;font-size:9px}.leaflet-control-attribution a{color:#999!important}
 .glass{background:var(--glass);backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.45)}
-#top{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 10px);z-index:1000;max-width:460px}
+#top{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 10px);z-index:1001;max-width:460px}
 #sb{display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;height:50px}
 #sb svg{flex:none;opacity:.6}
 #q{flex:1;background:none;border:0;outline:0;color:var(--ink);font:inherit;font-size:16px;height:100%}
@@ -192,13 +192,24 @@ addStop({name,sub,lat,lon:lng});
 // ---- search (Photon, biased to map centre)
 let tmr,ctrl,results=[],kSel=-1;
 const q=$('#q'),res=$('#res');
-function fmt(p){const street=[p.housenumber,p.street].filter(Boolean).join(' ');return{name:p.name||street||p.city,sub:[p.name?street:'',p.district||p.locality,p.city,p.state].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ')}}
-q.oninput=()=>{$('#clr').style.display=q.value?'grid':'none';clearTimeout(tmr);if(q.value.trim().length<2){res.style.display='none';return}tmr=setTimeout(search,220)};
+// NYC first: results inside the five boroughs, biased toward the map (or Manhattan/Brooklyn if the map is elsewhere)
+const NYC=[-74.27,40.49,-73.68,40.92];
+const inNYC=(lat,lon)=>lon>NYC[0]&&lat>NYC[1]&&lon<NYC[2]&&lat<NYC[3];
+const KIND=['amenity','shop','tourism','leisure','craft','office','club','historic'];
+function kind(p){if(p.osm_key==='railway'&&p.osm_value==='station')return 'Station';if(!KIND.includes(p.osm_key)||!p.osm_value||p.osm_value==='yes')return '';const v=p.osm_value.replace(/_/g,' ');return v[0].toUpperCase()+v.slice(1)}
+function fmt(p,lat,lon){const street=[p.housenumber,p.street].filter(Boolean).join(' ');const ny=inNYC(lat,lon);
+const where=ny?[p.name?street:'',p.locality&&p.locality!==p.district&&!/community board/i.test(p.locality)?p.locality:'',p.district]:[p.name?street:'',p.district||p.locality,p.city,p.state];
+return{name:p.name||street||p.city,sub:[kind(p),...where].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ')}}
+const photon=async(extra,signal)=>{const c=map.getCenter(),b=inNYC(c.lat,c.lng)?c:{lat:40.715,lng:-73.965};
+const j=await (await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q.value)}&lat=${b.lat}&lon=${b.lng}&location_bias_scale=0.1&zoom=13&limit=7&lang=en${extra}`,{signal})).json();
+return j.features.map(f=>{const[lon,lat]=f.geometry.coordinates;return{...fmt(f.properties,lat,lon),lat,lon,id:f.properties.osm_type+f.properties.osm_id}})};
+q.oninput=()=>{$('#clr').style.display=q.value?'grid':'none';clearTimeout(tmr);if(q.value.trim().length<2){res.style.display='none';return}tmr=setTimeout(search,300)};
 async function search(){
-ctrl?.abort();ctrl=new AbortController();const c=map.getCenter();
+ctrl?.abort();ctrl=new AbortController();
 try{
-const j=await (await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q.value)}&lat=${c.lat}&lon=${c.lng}&limit=6&lang=en`,{signal:ctrl.signal})).json();
-results=j.features.map(f=>({...fmt(f.properties),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0]}));kSel=-1;
+results=await photon('&bbox='+NYC.join(','),ctrl.signal);
+if(!results.length)results=await photon('',ctrl.signal); // nothing in NYC: search everywhere
+kSel=-1;
 res.innerHTML=results.length?results.map((r,i)=>`<button data-i="${i}">${esc(r.name)}<small>${esc(r.sub)}</small></button>`).join(''):'<div class="empty" style="padding:12px 14px">No matches</div>';
 res.style.display='block';
 }catch(e){if(e.name!=='AbortError'){res.innerHTML='<div class="empty" style="padding:12px 14px">Search unavailable — check connection</div>';res.style.display='block'}}
